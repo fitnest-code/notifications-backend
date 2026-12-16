@@ -17,7 +17,7 @@ class UserEventPushTest {
     private static final Instant AT = Instant.ofEpochMilli(1_800_000_000_000L);
 
     private final DeviceRegistrationService devices = mock(DeviceRegistrationService.class);
-    private final NotificationConsumer consumer = new NotificationConsumer(null, null, null, devices, null, null);
+    private final NotificationConsumer consumer = new NotificationConsumer(null, null, null, devices, null, null, null, null);
 
     @Test
     void aPhoneLogoutStopsOnlyThatKindOfPhone() {

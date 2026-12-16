@@ -29,6 +29,8 @@ public class NotificationConsumer {
     private final az.fitnest.notifications.service.DeviceRegistrationService deviceRegistrationService;
     private final az.fitnest.notifications.repository.DeviceRepository deviceRepository;
     private final az.fitnest.notifications.repository.NotificationRepository notificationRepository;
+    private final az.fitnest.notifications.grpc.IdentityGrpcClient identityGrpcClient;
+    private final az.fitnest.notifications.service.PushDeliveryService pushDeliveryService;
 
     @KafkaListener(topics = "user-events", groupId = "notifications-user-events-group", properties = {"spring.json.value.default.type=java.util.Map"})
     @org.springframework.transaction.annotation.Transactional
@@ -163,6 +165,12 @@ public class NotificationConsumer {
     }
 
     private void handlePush(NotificationEvent event) {
+        if (event.getVariables() != null && "ADMIN".equals(event.getVariables().get("audience"))) {
+            // Signed-out admins get it too: it waits in the panel's bell.
+            pushDeliveryService.deliverToUsersIgnoringSession(
+                    identityGrpcClient.getAdminIds(), event.getSubject(), event.getBody(), event.getVariables());
+            return;
+        }
         if (event.getVariables() != null && event.getVariables().containsKey("userId")) {
             Long userId = Long.valueOf(event.getVariables().get("userId"));
             notificationService.sendPushToUser(userId, event.getSubject(), event.getBody(), event.getVariables());
