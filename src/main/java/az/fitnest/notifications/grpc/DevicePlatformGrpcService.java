@@ -5,9 +5,9 @@ import az.fitnest.notifications.grpc.GetUserPlatformRequest;
 import az.fitnest.notifications.grpc.GetUserPlatformResponse;
 import io.grpc.stub.StreamObserver;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
+import net.devh.boot.grpc.server.service.GrpcService;
 
-@Service
+@GrpcService
 public class DevicePlatformGrpcService extends DevicePlatformServiceGrpc.DevicePlatformServiceImplBase {
     @Autowired
     private DevicePlatformService devicePlatformService;
