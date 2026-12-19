@@ -34,6 +34,17 @@ public class IdentityGrpcClient {
                 .getSessionStatus();
     }
 
+    public List<Long> getAdminIds() {
+        return userServiceBlockingStub
+                .withDeadlineAfter(5, TimeUnit.SECONDS)
+                .getActiveUsersWithLanguage(az.fitnest.user.grpc.GetActiveUsersWithLanguageRequest.newBuilder()
+                        .addRoleNames("ROLE_ADMIN")
+                        .build())
+                .getUsersList().stream()
+                .map(az.fitnest.user.grpc.ActiveUserLanguage::getUserId)
+                .toList();
+    }
+
     /**
      * Batch-loads preferred language for the given user ids.
      * On partial/total failure, missing users default to language AZ.

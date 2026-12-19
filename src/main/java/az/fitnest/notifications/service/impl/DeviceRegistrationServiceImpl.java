@@ -12,6 +12,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -65,6 +69,14 @@ public class DeviceRegistrationServiceImpl implements DeviceRegistrationService 
         return deviceRepository.disableAllDevicesForUser(userId);
     }
 
+    @Override
+    @Transactional
+    public int disableDevicesRegisteredBefore(Long userId, Collection<Platform> platforms, Instant before) {
+        // updated_at is written with LocalDateTime.now(), so compare in the same zone.
+        return deviceRepository.disableDevicesRegisteredBefore(
+                userId, platforms, LocalDateTime.ofInstant(before, ZoneId.systemDefault()));
+    }
+
     private void upsertCurrentDevice(Long userId, String token, Platform platform, boolean notificationEnabled) {
         Device device = resolveCanonicalDeviceByToken(token);
         Long previousOwnerId = null;
@@ -86,6 +98,7 @@ public class DeviceRegistrationServiceImpl implements DeviceRegistrationService 
             device.setNotificationEnabled(notificationEnabled);
         }
 
+        device.setUpdatedAt(LocalDateTime.now()); // also when nothing else changed: it marks the latest registration
         deviceRepository.saveAndFlush(device);
         deviceRepository.deactivateOtherDevices(userId, token);
 

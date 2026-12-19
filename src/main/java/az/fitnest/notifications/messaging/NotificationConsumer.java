@@ -1,5 +1,6 @@
 package az.fitnest.notifications.messaging;
 
+import az.fitnest.notifications.model.enums.Platform;
 import az.fitnest.notifications.service.EmailService;
 import az.fitnest.notifications.service.LsimSmsService;
 import az.fitnest.notifications.service.NotificationService;
@@ -9,8 +10,12 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Component
@@ -24,6 +29,8 @@ public class NotificationConsumer {
     private final az.fitnest.notifications.service.DeviceRegistrationService deviceRegistrationService;
     private final az.fitnest.notifications.repository.DeviceRepository deviceRepository;
     private final az.fitnest.notifications.repository.NotificationRepository notificationRepository;
+    private final az.fitnest.notifications.grpc.IdentityGrpcClient identityGrpcClient;
+    private final az.fitnest.notifications.service.PushDeliveryService pushDeliveryService;
 
     @KafkaListener(topics = "user-events", groupId = "notifications-user-events-group", properties = {"spring.json.value.default.type=java.util.Map"})
     @org.springframework.transaction.annotation.Transactional
@@ -40,9 +47,17 @@ public class NotificationConsumer {
         }
 
         if ("ACCOUNT_DEACTIVATED".equals(eventType)
-                || "ACCOUNT_BLOCKED".equals(eventType)
-                || "USER_LOGGED_OUT".equals(eventType)) {
+                || "ACCOUNT_BLOCKED".equals(eventType)) {
             int updated = deviceRegistrationService.disableAllDevicesForUser(userId);
+            log.info("Received {}: disabled {} device(s) for userId={}", eventType, updated, userId);
+            return;
+        }
+
+        if ("USER_LOGGED_OUT".equals(eventType) || "USER_DEVICE_CHANGED".equals(eventType)) {
+            Instant at = event.get("timestamp") instanceof Number ms ? Instant.ofEpochMilli(ms.longValue()) : Instant.now();
+            Set<Platform> platforms = platformsOf(event.get("deviceType"));
+            int updated = platforms.isEmpty() ? 0
+                    : deviceRegistrationService.disableDevicesRegisteredBefore(userId, platforms, at);
             log.info("Received {}: disabled {} device(s) for userId={}", eventType, updated, userId);
             return;
         }
@@ -83,6 +98,16 @@ public class NotificationConsumer {
                 notificationService.sendPushToUser(userId, "FitNest Freeze", "Dondurulma vaxtından əvvəl tamamlandı", data);
             default -> log.debug("Freeze event type: {}", eventType);
         }
+    }
+
+    /** A website logout leaves the phones alone; without a known device type every phone counts. */
+    private static Set<Platform> platformsOf(Object deviceType) {
+        return switch (String.valueOf(deviceType).toUpperCase(Locale.ROOT)) {
+            case "IOS" -> EnumSet.of(Platform.IOS);
+            case "ANDROID" -> EnumSet.of(Platform.ANDROID);
+            case "WEB" -> EnumSet.noneOf(Platform.class);
+            default -> EnumSet.allOf(Platform.class);
+        };
     }
 
     private Long parseUserId(Object obj) {
@@ -140,6 +165,12 @@ public class NotificationConsumer {
     }
 
     private void handlePush(NotificationEvent event) {
+        if (event.getVariables() != null && "ADMIN".equals(event.getVariables().get("audience"))) {
+            // Signed-out admins get it too: it waits in the panel's bell.
+            pushDeliveryService.deliverToUsersIgnoringSession(
+                    identityGrpcClient.getAdminIds(), event.getSubject(), event.getBody(), event.getVariables());
+            return;
+        }
         if (event.getVariables() != null && event.getVariables().containsKey("userId")) {
             Long userId = Long.valueOf(event.getVariables().get("userId"));
             notificationService.sendPushToUser(userId, event.getSubject(), event.getBody(), event.getVariables());

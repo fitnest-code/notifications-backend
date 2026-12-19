@@ -8,6 +8,8 @@ import org.springframework.context.MessageSource;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -18,7 +20,8 @@ import java.util.Map;
 
 /**
  * Localized pushes for the home-gym lifecycle events published by order-backend
- * on {@code subscription-events} (spec R18 and the push table).
+ * on {@code subscription-events} (spec R18 and the push table), and ABB BNPL results
+ * published by payment-backend on {@code payment-events}.
  */
 @Slf4j
 @Component
@@ -85,6 +88,63 @@ public class SubscriptionEventConsumer {
             case SETTLEMENT_COMPLETED -> log.debug("Settlement event ignored for user {}", userId);
             default -> log.debug("Subscription event {} ignored for user {}", action, userId);
         }
+    }
+
+    /**
+     * Starts at the newest message: the topic still holds old payments, and their owners
+     * must not get a push for them when this group first connects.
+     */
+    @KafkaListener(
+            topics = "payment-events",
+            groupId = "notifications-payment-events-group",
+            properties = {
+                    "auto.offset.reset=latest",
+                    "spring.json.value.default.type=java.util.Map",
+                    "spring.json.use.type.headers=false"
+            })
+    public void consumePaymentEvent(Map<String, Object> event) {
+        if (event == null || !"ABB_BNPL".equals(asString(event.get("provider")))) {
+            return;
+        }
+        Long userId = parseUserId(event.get("userId"));
+        String result = bnplResult(asString(event.get("eventType")), asString(event.get("code")));
+        if (userId == null || result == null) {
+            return;
+        }
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "ABB_BNPL");
+        data.put("eventType", "BNPL_" + result.toUpperCase(Locale.ROOT));
+        data.put("reference", String.valueOf(event.get("transactionId")));
+
+        Locale locale = locale(resolveLanguage(userId));
+        Object[] args = {money(event.get("amount"))};
+        deliver(userId,
+                message("bnpl.push." + result + ".title", null, locale),
+                message("bnpl.push." + result + ".body", args, locale),
+                data);
+    }
+
+    private static String bnplResult(String eventType, String code) {
+        if (eventType == null) {
+            return null;
+        }
+        return switch (eventType) {
+            case "PAYMENT_SUCCEEDED" -> "approved";
+            case "PAYMENT_PARTIALLY_REVERSED" -> "partly_refunded";
+            case "PAYMENT_REVERSED" -> "refunded";
+            case "PAYMENT_FAILED" -> switch (code == null ? "" : code) {
+                case "REJECTED" -> "rejected";
+                case "EXPIRED" -> "expired";
+                case "CANCELLED" -> "cancelled";
+                default -> "failed";
+            };
+            default -> null;
+        };
+    }
+
+    private static String money(Object amount) {
+        return amount == null ? "" : new BigDecimal(String.valueOf(amount))
+                .setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
     private void sendSelected(Long userId, Map<String, Object> event, Map<String, String> data) {
@@ -173,7 +233,7 @@ public class SubscriptionEventConsumer {
 
     private void deliver(Long userId, String title, String body, Map<String, String> data) {
         pushDeliveryService.deliverIgnoringSession(userId, title, body, data);
-        log.info("Home-gym push sent to user {}: {}", userId, title);
+        log.info("Push sent to user {}: {}", userId, title);
     }
 
     private String gymName(Map<String, Object> event, Locale locale) {

@@ -14,6 +14,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+// Operator-only: sends paid SMS with a chosen sender name. Nothing in the system calls it.
+@org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
 @RequestMapping("/api/v1/sms")
 @Tag(name = "SMS Service", description = "SMS göndərilməsi, balansın yoxlanılması, çatdırılma hesabatlarının alınması")
 @RequiredArgsConstructor
